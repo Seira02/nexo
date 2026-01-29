@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Real-Time Server Monitoring</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <style>
+        @keyframes pulse-glow {
+            0%, 100% { box-shadow: 0 0 20px rgba(56, 189, 248, 0.3); }
+            50% { box-shadow: 0 0 40px rgba(56, 189, 248, 0.6); }
+        }
+        @keyframes slide-in {
+            from { transform: translateY(20px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-5px); }
+            75% { transform: translateX(5px); }
+        }
+        @keyframes alert-pulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.8; transform: scale(1.05); }
+        }
+        .animate-slide-in { animation: slide-in 0.5s ease-out; }
+        .pulse-glow { animation: pulse-glow 2s ease-in-out infinite; }
+        .animate-shake { animation: shake 0.5s ease-in-out; }
+        .animate-alert { animation: alert-pulse 1s ease-in-out infinite; }
+        @keyframes shimmer {
+            0% { background-position: -1000px 0; }
+            100% { background-position: 1000px 0; }
+        }
+        .shimmer {
+            background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.1), transparent);
+            background-size: 1000px 100%;
+            animation: shimmer 3s infinite;
+        }
+        .warning-glow {
+            box-shadow: 0 0 30px rgba(251, 191, 36, 0.4);
+        }
+        .danger-glow {
+            box-shadow: 0 0 30px rgba(239, 68, 68, 0.5);
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 min-h-screen">
+
+<div x-data="monitor()" x-init="init()">
+    <!-- Alert Banner -->
+    <div x-show="alerts.length > 0" 
+         x-transition:enter="transition ease-out duration-300"
+         x-transition:enter-start="opacity-0 -translate-y-full"
+         x-transition:enter-end="opacity-100 translate-y-0"
+         class="fixed top-0 left-0 right-0 z-50 p-4 space-y-2">
+        <template x-for="(alert, idx) in alerts" :key="idx">
+            <div :class="{
+                'bg-red-500/90': alert.level === 'critical',
+                'bg-yellow-500/90': alert.level === 'warning',
+                'bg-blue-500/90': alert.level === 'info'
+            }" 
+            class="backdrop-blur-xl border-2 border-white/20 rounded-xl p-4 flex items-center justify-between animate-alert shadow-2xl">
+                <div class="flex items-center gap-3">
+                    <span class="text-3xl" x-text="alert.icon"></span>
+                    <div>
+                        <div class="text-white font-bold text-lg" x-text="alert.title"></div>
+                        <div class="text-white/90 text-sm" x-text="alert.message"></div>
+                    </div>
+                </div>
+                <button @click="dismissAlert(idx)" class="text-white hover:bg-white/20 p-2 rounded-lg transition">
+                    ✕
+                </button>
+            </div>
+        </template>
+    </div>
+
+    <!-- Header -->
+    <div class="p-6 border-b border-cyan-500/20 backdrop-blur-sm bg-slate-900/50 sticky top-0 z-40">
+        <div class="max-w-7xl mx-auto flex items-center justify-between">
+            <div class="flex items-center gap-4">
+                <div class="relative">
+                    <div class="w-12 h-12 bg-gradient-to-br from-cyan-400 to-blue-600 rounded-lg flex items-center justify-center text-2xl pulse-glow">
+                        🖥️
+                    </div>
+                </div>
+                <div>
+                    <h1 class="text-3xl font-bold bg-gradient-to-r from-cyan-400 via-blue-400 to-purple-400 bg-clip-text text-transparent">
+                        Server Monitor
+                    </h1>
+                    <p class="text-slate-400 text-sm">Real-time system analytics</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-3">
+                <div class="flex items-center gap-2 px-4 py-2 bg-green-500/10 border border-green-500/30 rounded-lg">
+                    <div class="w-2 h-2 bg-green-400 rounded-full animate-pulse"></div>
+                    <span class="text-green-400 text-sm font-medium">Live</span>
+                </div>
+                <div class="text-slate-400 text-sm" x-text="lastUpdate"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="max-w-7xl mx-auto p-6">
+        <!-- Stats Grid -->
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+            <!-- CPU Card -->
+            <div :class="{
+                'danger-glow animate-shake': cpu && cpu.usage >= 90,
+                'warning-glow': cpu && cpu.usage >= 75 && cpu.usage < 90
+            }" 
+            class="group relative overflow-hidden bg-gradient-to-br from-slate-800/50 to-slate-900/50 backdrop-blur-xl border rounded-2xl p-6 transition-all duration-300 hover:scale-105 animate-slide-in"
+            :class="cpu && cpu.usage >= 90 ? 'border-red-500/50' : cpu && cpu.usage >= 75 ? 'border-yellow-500/50' : 'border-cyan-500/20 hover:border-cyan-400/40'">
+                <div class="shimmer absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                <div class="relative">
+                    <div class="flex items-center justify-between mb-3">
+                        <span class="text-cyan-400 text-sm font-semibold uppercase tracking-wider">CPU Usage</span>
+                        <span class="text-3xl">⚡</span>
+                    </div>
+                    <div class="text-4xl font-bold mb-2" 
+                         :class="cpu && cpu.usage >= 90 ? 'text-red-400' : cpu && cpu.usage >= 75 ? 'text-yellow-400' : 'text-white'"
+                         x-text="cpu ? cpu.usage + '%' : '--'"></div>
+                    <div class="w-full h-2 bg-slate-700/50 rounded-full overflow-hidden">
+                        <div class="h-full rounded-full transition-all duration-300" 
+                             :class="cpu && cpu.usage >= 90 ? 'bg-gradient-to-r from-red-500 to-red-600' : cpu && cpu.usage >= 75 ? 'bg-gradient-to-r from-yellow-400 to-orange-500' : 'bg-gradient-to-r from-cyan-400 to-blue-500'"
+                             :style="'width: ' + (cpu ? cpu.usage : 0) + '%'"></div>
+                    </div>
+                    <div class="mt-2 text-slate-400 text-xs" x-text="cpu ? cpu.cores + ' cores' : ''"></div>
+                </div>
+            </div>
+
+            <!-- Memory Card -->
+            <div :class="{
+                'danger-glow animate-shake': memory && memory.percent >= 90,
+                'warning-glow': memory && memory.percent >= 80 && memory.percent < 90
+            }"
+            class="group relative overflow-hidden bg-gradient-to-br from-slate-800/50 to-slate-900/50 backdrop-blur-xl border rounded-2xl p-6 transition-all duration-300 hover:scale-105 animate-slide-in"
+            :class="memory && memory.percent >= 90 ? 'border-red-500/50' : memory && memory.percent >= 80 ? 'border-yellow-500/50' : 'border-purple-500/20 hover:border-purple-400/40'"
+            style="animation-delay: 0.1s">
+                <div class="shimmer absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                <div class="relative">
+                    <div class="flex items-center justify-between mb-3">
+                        <span class="text-purple-400 text-sm font-semibold uppercase tracking-wider">Memory</span>
+                        <span class="text-3xl">💾</span>
+                    </div>
+                    <div class="text-4xl font-bold mb-2"
+                         :class="memory && memory.percent >= 90 ? 'text-red-400' : memory && memory.percent >= 80 ? 'text-yellow-400' : 'text-white'"
+                         x-text="memory ? memory.percent + '%' : '--'"></div>
+                    <div class="w-full h-2 bg-slate-700/50 rounded-full overflow-hidden">
+                        <div class="h-full rounded-full transition-all duration-300" 
+                             :class="memory && memory.percent >= 90 ? 'bg-gradient-to-r from-red-500 to-red-600' : memory && memory.percent >= 80 ? 'bg-gradient-to-r from-yellow-400 to-orange-500' : 'bg-gradient-to-r from-purple-400 to-pink-500'"
+                             :style="'width: ' + (memory ? memory.percent : 0) + '%'"></div>
+                    </div>
+                    <div class="mt-2 text-slate-400 text-xs" x-text="memory ? memory.used + ' / ' + memory.total : ''"></div>
+                </div>
+            </div>
+
+            <!-- Disk Card -->
+            <div :class="{
+                'danger-glow animate-shake': disk && disk.percent >= 95,
+                'warning-glow': disk && disk.percent >= 85 && disk.percent < 95
+            }"
+            class="group relative overflow-hidden bg-gradient-to-br from-slate-800/50 to-slate-900/50 backdrop-blur-xl border rounded-2xl p-6 transition-all duration-300 hover:scale-105 animate-slide-in"
+            :class="disk && disk.percent >= 95 ? 'border-red-500/50' : disk && disk.percent >= 85 ? 'border-yellow-500/50' : 'border-emerald-500/20 hover:border-emerald-400/40'"
+            style="animation-delay: 0.2s">
+                <div class="shimmer absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                <div class="relative">
+                    <div class="flex items-center justify-between mb-3">
+                        <span class="text-emerald-400 text-sm font-semibold uppercase tracking-wider">Disk Usage</span>
+                        <span class="text-3xl">💿</span>
+                    </div>
+                    <div class="text-4xl font-bold mb-2"
+                         :class="disk && disk.percent >= 95 ? 'text-red-400' : disk && disk.percent >= 85 ? 'text-yellow-400' : 'text-white'"
+                         x-text="disk ? disk.percent + '%' : '--'"></div>
+                    <div class="w-full h-2 bg-slate-700/50 rounded-full overflow-hidden">
+                        <div class="h-full rounded-full transition-all duration-300" 
+                             :class="disk && disk.percent >= 95 ? 'bg-gradient-to-r from-red-500 to-red-600' : disk && disk.percent >= 85 ? 'bg-gradient-to-r from-yellow-400 to-orange-500' : 'bg-gradient-to-r from-emerald-400 to-teal-500'"
+                             :style="'width: ' + (disk ? disk.percent : 0) + '%'"></div>
+                    </div>
+                    <div class="mt-2 text-slate-400 text-xs" x-text="disk ? disk.used + ' / ' + disk.total : ''"></div>
+                </div>
+            </div>
+
+            <!-- Network Card -->
+            <div class="group relative overflow-hidden bg-gradient-to-br from-slate-800/50 to-slate-900/50 backdrop-blur-xl border border-orange-500/20 rounded-2xl p-6 transition-all duration-300 hover:scale-105 hover:border-orange-400/40 animate-slide-in" style="animation-delay: 0.3s">
+                <div class="shimmer absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                <div class="relative">
+                    <div class="flex items-center justify-between mb-3">
+                        <span class="text-orange-400 text-sm font-semibold uppercase tracking-wider">Network</span>
+                        <span class="text-3xl">🌐</span>
+                    </div>
+                    <div class="flex justify-between items-end mb-3">
+                        <div>
+                            <div class="text-xs text-slate-400 mb-1">↓ Down</div>
+                            <div class="text-xl font-bold text-white" x-text="network ? network.download + ' MB' : '--'"></div>
+                        </div>
+                        <div class="text-right">
+                            <div class="text-xs text-slate-400 mb-1">↑ Up</div>
+                            <div class="text-xl font-bold text-white" x-text="network ? network.upload + ' MB' : '--'"></div>
+                        </div>
+                    </div>
+                    <div class="text-slate-400 text-xs" x-text="network ? 'Total: ' + network.total + ' MB' : ''"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom Section -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- System Info -->
+            <div class="bg-gradient-to-br from-slate-800/50 to-slate-900/50 backdrop-blur-xl border border-slate-700/50 rounded-2xl p-6 animate-slide-in" style="animation-delay: 0.4s">
+                <div class="flex items-center gap-3 mb-6">
+                    <div class="w-10 h-10 bg-gradient-to-br from-cyan-500 to-blue-600 rounded-lg flex items-center justify-center text-xl">
+                        🖥️
+                    </div>
+                    <h2 class="text-xl font-bold text-white">System Information</h2>
+                </div>
+                <div class="space-y-3" x-show="system">
+                    <template x-if="system">
+                        <div>
+                            <template x-for="(value, key) in system" :key="key">
+                                <div class="flex justify-between py-2 border-b border-slate-700/30 hover:bg-slate-800/30 transition-colors px-3 rounded">
+                                    <span class="text-slate-400 capitalize" x-text="key.replace(/_/g, ' ')"></span>
+                                    <span class="text-white font-mono text-sm" x-text="value"></span>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <!-- Top Processes -->
+            <div class="bg-gradient-to-br from-slate-800/50 to-slate-900/50 backdrop-blur-xl border border-slate-700/50 rounded-2xl p-6 animate-slide-in" style="animation-delay: 0.5s">
+                <div class="flex items-center gap-3 mb-6">
+                    <div class="w-10 h-10 bg-gradient-to-br from-purple-500 to-pink-600 rounded-lg flex items-center justify-center text-xl">
+                        📊
+                    </div>
+                    <h2 class="text-xl font-bold text-white">Top Processes</h2>
+                </div>
+                <div class="space-y-2 max-h-80 overflow-y-auto" x-show="processes">
+                    <template x-if="processes">
+                        <div>
+                            <template x-for="(proc, idx) in processes" :key="idx">
+                                <div class="bg-slate-800/40 rounded-lg p-3 hover:bg-slate-800/60 transition-all border border-slate-700/30 hover:border-slate-600/50">
+                                    <div class="flex justify-between items-center mb-1">
+                                        <span class="text-white font-medium text-sm truncate" x-text="proc.name"></span>
+                                        <span :class="proc.cpu >= 50 ? 'text-red-400' : 'text-cyan-400'" 
+                                              class="text-sm font-bold" x-text="proc.cpu + '%'"></span>
+                                    </div>
+                                    <div class="flex justify-between text-xs">
+                                        <span class="text-slate-400" x-text="'PID: ' + proc.pid"></span>
+                                        <span class="text-slate-400" x-text="proc.memory"></span>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function monitor() {
+    return {
+        system: null,
+        cpu: null,
+        memory: null,
+        disk: null,
+        network: null,
+        processes: null,
+        lastUpdate: '--:--',
+        alerts: [],
+        alertHistory: new Set(),
+        
+        init() {
+            this.loadData();
+            setInterval(() => this.loadData(), 1000);
+        },
+        
+        checkThresholds() {
+            const newAlerts = [];
+            
+            // CPU Critical
+            if (this.cpu && this.cpu.usage >= 90) {
+                const key = 'cpu-critical-' + Math.floor(this.cpu.usage);
+                if (!this.alertHistory.has(key)) {
+                    newAlerts.push({
+                        level: 'critical',
+                        icon: '🔥',
+                        title: 'CRITICAL: CPU Overload!',
+                        message: `CPU usage at ${this.cpu.usage}%! System performance severely degraded.`
+                    });
+                    this.alertHistory.add(key);
+                }
+            }
+            // CPU Warning
+            else if (this.cpu && this.cpu.usage >= 75 && this.cpu.usage < 90) {
+                const key = 'cpu-warning-' + Math.floor(this.cpu.usage / 5) * 5;
+                if (!this.alertHistory.has(key)) {
+                    newAlerts.push({
+                        level: 'warning',
+                        icon: '⚠️',
+                        title: 'High CPU Usage',
+                        message: `CPU usage at ${this.cpu.usage}%. Consider closing resource-intensive applications.`
+                    });
+                    this.alertHistory.add(key);
+                }
+            }
+            
+            // Memory Critical
+            if (this.memory && this.memory.percent >= 90) {
+                const key = 'memory-critical-' + Math.floor(this.memory.percent);
+                if (!this.alertHistory.has(key)) {
+                    newAlerts.push({
+                        level: 'critical',
+                        icon: '💣',
+                        title: 'CRITICAL: Memory Full!',
+                        message: `Memory usage at ${this.memory.percent}%! System may become unresponsive.`
+                    });
+                    this.alertHistory.add(key);
+                }
+            }
+            // Memory Warning
+            else if (this.memory && this.memory.percent >= 80 && this.memory.percent < 90) {
+                const key = 'memory-warning-' + Math.floor(this.memory.percent / 5) * 5;
+                if (!this.alertHistory.has(key)) {
+                    newAlerts.push({
+                        level: 'warning',
+                        icon: '⚠️',
+                        title: 'High Memory Usage',
+                        message: `Memory usage at ${this.memory.percent}%. ${this.memory.used} of ${this.memory.total} used.`
+                    });
+                    this.alertHistory.add(key);
+                }
+            }
+            
+            // Disk Critical
+            if (this.disk && this.disk.percent >= 95) {
+                const key = 'disk-critical-' + Math.floor(this.disk.percent);
+                if (!this.alertHistory.has(key)) {
+                    newAlerts.push({
+                        level: 'critical',
+                        icon: '🚨',
+                        title: 'CRITICAL: Disk Almost Full!',
+                        message: `Disk usage at ${this.disk.percent}%! Only ${this.disk.total.split(' ')[0] - this.disk.used.split(' ')[0]} GB remaining.`
+                    });
+                    this.alertHistory.add(key);
+                }
+            }
+            // Disk Warning
+            else if (this.disk && this.disk.percent >= 85 && this.disk.percent < 95) {
+                const key = 'disk-warning-' + Math.floor(this.disk.percent / 5) * 5;
+                if (!this.alertHistory.has(key)) {
+                    newAlerts.push({
+                        level: 'warning',
+                        icon: '📀',
+                        title: 'Low Disk Space',
+                        message: `Disk usage at ${this.disk.percent}%. Consider freeing up space.`
+                    });
+                    this.alertHistory.add(key);
+                }
+            }
+            
+            // Add new alerts to the beginning
+            if (newAlerts.length > 0) {
+                this.alerts = [...newAlerts, ...this.alerts].slice(0, 5);
+                
+                // Auto-dismiss after 10 seconds
+                setTimeout(() => {
+                    this.alerts = this.alerts.filter(a => !newAlerts.includes(a));
+                }, 10000);
+            }
+            
+            // Clear old history entries
+            if (this.alertHistory.size > 50) {
+                const entries = Array.from(this.alertHistory);
+                this.alertHistory = new Set(entries.slice(-30));
+            }
+        },
+        
+        dismissAlert(idx) {
+            this.alerts.splice(idx, 1);
+        },
+        
+        async loadData() {
+            try {
+                const r = await fetch("/api/live/");
+                const d = await r.json();
+
+                requestAnimationFrame(() => {
+                    this.system = d.system;
+                    this.cpu = d.cpu;
+                    this.memory = d.memory;
+                    this.disk = d.disk;
+                    this.network = d.network;
+                    this.processes = d.top_processes;
+                    this.lastUpdate = new Date().toLocaleTimeString();
+                    
+                    this.checkThresholds();
+                });
+            } catch (e) {
+                console.error('Failed to load data:', e);
+            }
+        }
+    }
+}
+</script>
+
+</body>
+</html>
